@@ -105,6 +105,14 @@ class TestProviderRegistry:
         assert config.base_url_env == "DEEPINFRA_BASE_URL"
         assert config.api_key_required is True
 
+    def test_gmi_config(self):
+        """Test GMI Cloud provider configuration."""
+        config = OPENAI_COMPATIBLE_PROVIDERS["gmi"]
+        assert config.base_url == "https://api.gmi-serving.com/v1"
+        assert config.api_key_env == "GMI_API_KEY"
+        assert config.base_url_env == "GMI_BASE_URL"
+        assert config.api_key_required is True
+
 
 class TestNormalizeOllamaBaseUrl:
     """Tests for _normalize_ollama_base_url helper."""
@@ -178,6 +186,15 @@ class TestOpenAICompatibleCompletion:
                 model="deepseek-ai/DeepSeek-V4-Flash-0731", provider="deepinfra"
             )
             with pytest.raises(MissingAPIKeyError, match="DEEPINFRA_API_KEY"):
+                llm.call("Say hi")
+
+    def test_gmi_missing_api_key_names_env_var(self):
+        """GMI Cloud requires a key; the error tells the user which env var to set."""
+        with patch.dict(os.environ, {}, clear=True):
+            llm = OpenAICompatibleCompletion(
+                model="deepseek-ai/DeepSeek-V3", provider="gmi"
+            )
+            with pytest.raises(MissingAPIKeyError, match="GMI_API_KEY"):
                 llm.call("Say hi")
 
     def test_api_key_from_env(self):
@@ -410,6 +427,87 @@ class TestLLMIntegration:
     def test_deepinfra_requires_an_org_and_a_model(self, model, expected):
         """DeepInfra references are exactly org/model: one slash, both parts present."""
         assert LLM._matches_provider_pattern(model, "deepinfra") is expected
+
+    def test_llm_creates_openai_compatible_for_gmi(self):
+        """Test LLM factory creates OpenAICompatibleCompletion for GMI Cloud."""
+        with patch.dict(os.environ, {"GMI_API_KEY": "test-key"}):
+            llm = LLM(model="gmi/deepseek-ai/DeepSeek-V3")
+            assert isinstance(llm, OpenAICompatibleCompletion)
+            assert llm.provider == "gmi"
+            # GMI ids are org/model, so the part after the provider prefix is
+            # itself two segments and must reach the API intact.
+            assert llm.model == "deepseek-ai/DeepSeek-V3"
+            assert llm.base_url == "https://api.gmi-serving.com/v1"
+
+    def test_gmi_base_url_env_override(self):
+        """GMI_BASE_URL redirects GMI Cloud to a proxy or private endpoint."""
+        with patch.dict(
+            os.environ,
+            {
+                "GMI_API_KEY": "test-key",
+                "GMI_BASE_URL": "https://proxy.example.com/v1",
+            },
+        ):
+            llm = LLM(model="gmi/Qwen/Qwen3.7-Max")
+            assert isinstance(llm, OpenAICompatibleCompletion)
+            assert llm.base_url == "https://proxy.example.com/v1"
+
+    def test_llm_creates_openai_compatible_for_gmi_explicit_provider(self):
+        """Explicit provider="gmi" routes natively without the model prefix."""
+        with patch.dict(os.environ, {"GMI_API_KEY": "test-key"}):
+            llm = LLM(model="deepseek-ai/DeepSeek-V3", provider="gmi")
+            assert isinstance(llm, OpenAICompatibleCompletion)
+            assert llm.provider == "gmi"
+            assert llm.model == "deepseek-ai/DeepSeek-V3"
+
+    @pytest.mark.parametrize(
+        "model",
+        [
+            "gmi/deepseek-ai/DeepSeek-V3",
+            "DeepSeek-V3",
+            "deepseek-ai/DeepSeek-V3/",
+        ],
+    )
+    def test_llm_explicit_gmi_provider_rejects_malformed_model(self, model):
+        """provider="gmi" applies the org/model check before building a client."""
+        with patch.dict(os.environ, {"GMI_API_KEY": "test-key"}), pytest.raises(
+            ValueError, match="org/model"
+        ):
+            LLM(model=model, provider="gmi")
+
+    @pytest.mark.parametrize(
+        "model",
+        [
+            "gmi/DeepSeek-V3",
+            "gmi/deepseek-ai/DeepSeek-V3/",
+            "gmi/deepseek-ai/DeepSeek-V3/extra",
+        ],
+    )
+    def test_llm_rejects_malformed_gmi_prefixed_model(self, model):
+        """A malformed gmi/... id raises the org/model error, never reaching LiteLLM."""
+        with patch.dict(os.environ, {"GMI_API_KEY": "test-key"}), pytest.raises(
+            ValueError, match="org/model"
+        ) as exc_info:
+            LLM(model=model)
+        assert model in str(exc_info.value)
+
+    @pytest.mark.parametrize(
+        ("model", "expected"),
+        [
+            ("deepseek-ai/DeepSeek-V3", True),
+            ("Qwen/Qwen3.7-Max", True),
+            ("moonshotai/Kimi-K2.6", True),
+            ("", False),
+            ("qwen", False),
+            ("Qwen/", False),
+            ("/Qwen3.7-Max", False),
+            ("deepseek-ai/DeepSeek-V3/extra", False),
+            ("deepseek-ai/DeepSeek-V3/", False),
+        ],
+    )
+    def test_gmi_requires_an_org_and_a_model(self, model, expected):
+        """GMI Cloud references are exactly org/model: one slash, both parts present."""
+        assert LLM._matches_provider_pattern(model, "gmi") is expected
 
     def test_llm_with_explicit_provider(self):
         """Test LLM with explicit provider parameter."""

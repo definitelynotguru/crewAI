@@ -217,6 +217,7 @@ SUPPORTED_NATIVE_PROVIDERS: Final[list[str]] = [
     "dashscope",
     "snowflake",
     "deepinfra",
+    "gmi",
 ]
 
 
@@ -242,6 +243,7 @@ PROVIDER_ALIASES: Final[dict[str, str]] = {
     "dashscope": "dashscope",
     "snowflake": "snowflake",
     "deepinfra": "deepinfra",
+    "gmi": "gmi",
 }
 
 
@@ -470,6 +472,12 @@ class LLM(BaseLLM):
             parts = model_lower.split("/")
             return len(parts) == 2 and all(parts)
 
+        if provider == "gmi":
+            # GMI Cloud ids are exactly org/model, so a full reference is
+            # gmi/<org>/<model>: one slash with both parts non-empty.
+            parts = model_lower.split("/")
+            return len(parts) == 2 and all(parts)
+
         if provider == "snowflake":
             return True
 
@@ -485,8 +493,8 @@ class LLM(BaseLLM):
         provider and the model is one it knows (or, for ``openai/``, when a
         custom endpoint is configured); a bare model name infers its provider.
         ``native_class`` is ``None`` when the call falls back to LiteLLM; a
-        DeepInfra id that is not ``org/model`` raises instead of falling through.
-        ``kwargs`` is read, never mutated.
+        DeepInfra or GMI Cloud id that is not ``org/model`` raises instead of
+        falling through. ``kwargs`` is read, never mutated.
         """
         custom_openai = bool(kwargs.get("custom_openai", False))
         custom_openai_route = custom_openai
@@ -510,6 +518,8 @@ class LLM(BaseLLM):
             model_string = model
             if provider == "deepinfra":
                 cls._require_deepinfra_model(model)
+            elif provider == "gmi":
+                cls._require_gmi_model(model)
         elif "/" in model:
             prefix, _, model_part = model.partition("/")
 
@@ -518,6 +528,10 @@ class LLM(BaseLLM):
                 # Raise here rather than fall through to LiteLLM, where the same
                 # malformed id fails later and differently per environment.
                 cls._require_deepinfra_model(model_part, prefix=f"{prefix}/")
+            elif canonical_provider == "gmi":
+                # Raise here rather than fall through to LiteLLM, where the same
+                # malformed id fails later and differently per environment.
+                cls._require_gmi_model(model_part, prefix=f"{prefix}/")
 
             valid_native_model = bool(
                 canonical_provider
@@ -559,6 +573,20 @@ class LLM(BaseLLM):
         raise ValueError(
             "DeepInfra model ids are org/model, for example "
             f"'{prefix}deepseek-ai/DeepSeek-V4-Flash-0731'; got '{prefix}{model}'"
+        )
+
+    @classmethod
+    def _require_gmi_model(cls, model: str, prefix: str = "") -> None:
+        """Raise unless ``model`` is the ``org/model`` form GMI Cloud serves.
+
+        ``prefix`` is the ``gmi/`` the caller wrote before ``model``, if any, so
+        the example and the echoed value match what they passed.
+        """
+        if cls._matches_provider_pattern(model, "gmi"):
+            return
+        raise ValueError(
+            "GMI Cloud model ids are org/model, for example "
+            f"'{prefix}deepseek-ai/DeepSeek-V3'; got '{prefix}{model}'"
         )
 
     @classmethod
@@ -698,6 +726,7 @@ class LLM(BaseLLM):
             "cerebras",
             "dashscope",
             "deepinfra",
+            "gmi",
         }
         if provider in openai_compatible_providers:
             from crewai.llms.providers.openai_compatible.completion import (

@@ -1188,6 +1188,40 @@ In this section, you'll find detailed examples that help you select, configure, 
     [model catalog curated for CrewAI](https://api.deepinfra.com/v1/openai/models?filter=with_meta&sort_by=crewai),
     which is public and needs no authentication, for current ids, context lengths and pricing.
   </Accordion>
+
+  <Accordion title="GMI Cloud">
+    CrewAI talks to GMI Cloud through its native OpenAI client, so no LiteLLM install is needed.
+
+    Set the following environment variables in your `.env` file:
+    ```toml Code
+    # Required
+    GMI_API_KEY=<your-api-key>
+
+    # Optional, point at a proxy or a private deployment endpoint
+    GMI_BASE_URL=https://api.gmi-serving.com/v1
+    ```
+
+    Example usage in your CrewAI project:
+    ```python Code
+    llm = LLM(
+        model="gmi/deepseek-ai/DeepSeek-V3",
+        temperature=0.7
+    )
+    ```
+
+    <Info>
+      GMI Cloud features:
+      - OpenAI-compatible chat completions at `https://api.gmi-serving.com/v1`
+      - Bearer auth with `GMI_API_KEY` (see [GMI LLM API reference](https://docs.gmicloud.ai/inference-engine/api-reference/llm-api-reference))
+      - Tool calling, streaming, and `response_format` as documented by GMI
+    </Info>
+
+    Model ids are already in `org/model` form, so a full reference carries three segments,
+    for example `gmi/deepseek-ai/DeepSeek-V3`. Only the leading `gmi/` prefix is stripped;
+    the vendor segment stays on the wire. Current model ids are listed in the
+    [GMI docs](https://docs.gmicloud.ai/llms.txt) and the
+    [models.dev `gmicloud` entry](https://models.dev/api.json).
+  </Accordion>
 </AccordionGroup>
 
 ## Streaming Responses
